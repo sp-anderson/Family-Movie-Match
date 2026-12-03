@@ -2300,8 +2300,9 @@ export default function Home() {
 
   const BATCH_SIZE = 20;
 
-  const filteredMovies = useMemo(() => {
-    if (!pool) return [];
+  const filterResult = useMemo(() => {
+    const unknownIds = []; // pool movies whose keywords we still need before we can judge them
+    if (!pool) return { movies: [], unknownIds };
     let movies = pool.movies.filter((m) => {
       const alreadyVoted = myVotedIds.has(m.id);
       if (!alreadyVoted) return true;
@@ -2343,9 +2344,15 @@ export default function Home() {
         if (excludedGenres.length && (m.genre_ids || []).some((g) => excludedGenres.includes(g))) return false;
         if (excludedKeywordIds.length) {
           const credits = detailsCache[m.id];
-          // can't check keywords we haven't fetched yet — let it through
-          // rather than hiding everything until prefetch catches up
-          if (credits && (credits.keywordIds || []).some((k) => excludedKeywordIds.includes(k))) return false;
+          // can't judge a movie until its keywords are known, so hold it back
+          // (same approach as the rating-certification check) and let the
+          // prefetch below fill them in. Letting unknowns through is what
+          // made excluded keywords like "superhero" leak into the deck.
+          if (!credits) {
+            unknownIds.push(m.id);
+            return false;
+          }
+          if ((credits.keywordIds || []).some((k) => excludedKeywordIds.includes(k))) return false;
         }
         return true;
       });
@@ -2360,8 +2367,39 @@ export default function Home() {
         return !m.original_language || allowedLanguages.includes(m.original_language);
       });
     }
-    return movies;
-  }, [pool, myVotedIds, myMaxRating, certifications, votes, email, spotlight, reconsidered, profile?.genres, profile?.excludedGenres, profile?.excludedKeywords, profile?.allowedLanguages]);
+    return { movies, unknownIds };
+  }, [pool, myVotedIds, myMaxRating, certifications, votes, email, spotlight, reconsidered, detailsCache, profile?.genres, profile?.excludedGenres, profile?.excludedKeywords, profile?.allowedLanguages]);
+  const filteredMovies = filterResult.movies;
+
+  // fetch keywords for movies held back by "Specific things to avoid", a few
+  // at a time, until there are enough cleared ones to fill the deck. Credits
+  // are cached server-side, so repeats are cheap.
+  const keywordFetchInFlight = useRef(false);
+  useEffect(() => {
+    if (!filterResult.unknownIds.length || keywordFetchInFlight.current) return;
+    if (filteredMovies.length >= BATCH_SIZE * 2) return;
+    keywordFetchInFlight.current = true;
+    const ids = filterResult.unknownIds.slice(0, 20);
+    (async () => {
+      const fetched = {};
+      for (let i = 0; i < ids.length; i += 5) {
+        const chunk = ids.slice(i, i + 5);
+        const results = await Promise.all(
+          chunk.map((id) =>
+            fetch(`/api/details?movieId=${id}`)
+              .then((r) => (r.ok ? r.json() : null))
+              .catch(() => null)
+          )
+        );
+        chunk.forEach((id, idx) => {
+          fetched[id] = results[idx] || { cast: [], castIds: [], directorIds: [], writerIds: [], keywordIds: [] };
+        });
+      }
+      keywordFetchInFlight.current = false;
+      setDetailsCache((prev) => ({ ...fetched, ...prev }));
+    })();
+    // eslint-disable-next-line
+  }, [filterResult.unknownIds.length, filteredMovies.length]);
 
   // personalized ordering, built up in fully-enriched batches of 20 instead
   // of scoring the whole pool at once. Every movie in a batch gets its
@@ -2430,9 +2468,10 @@ export default function Home() {
     if (!pool || fetchingPool) return;
     // pull in more candidates automatically once the stack is running low,
     // rather than waiting for someone to notice it's empty and hit a button
-    if (filteredMovies.length <= BATCH_SIZE) fetchPool();
+    // movies still waiting on a keyword check count as available
+    if (filteredMovies.length + filterResult.unknownIds.length <= BATCH_SIZE) fetchPool();
     // eslint-disable-next-line
-  }, [filteredMovies.length, pool, fetchingPool]);
+  }, [filteredMovies.length, filterResult.unknownIds.length, pool, fetchingPool]);
 
   const deck = useMemo(() => {
     let movies;
