@@ -1290,6 +1290,16 @@ export default function Home() {
         }
       }
 
+      // signed up (DOB saved) but never joined or created a family, and not in
+      // a Movie Night either — send them to Join rather than a blank page
+      if (!data.profile.group && !data.profile.currentRoom) {
+        setActiveRoomCode(null);
+        setRoomMeta(null);
+        setScreen("join");
+        setLoadingProfile(false);
+        return;
+      }
+
       const roomCode = data.profile.currentRoom || data.profile.group;
       if (roomCode === data.profile.group) {
         setActiveRoomCode(data.profile.group);
@@ -3181,6 +3191,19 @@ export default function Home() {
         </div>
       </div>
     );
+  }
+
+  // safety net: a signed-in profile with no family and no active room can't
+  // show setup/swipe (they need a group), so those screens would render empty
+  if (
+    !loadingProfile &&
+    profile?.dob &&
+    !profile?.group &&
+    !activeRoomCode &&
+    (screen === "setup" || screen === "swipe")
+  ) {
+    setScreen("join");
+    return null;
   }
 
   if (loadingProfile) {
