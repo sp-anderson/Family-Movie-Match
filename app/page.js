@@ -1974,8 +1974,7 @@ export default function Home() {
     if (!excludedKeywordsInput.some((k) => k.id === kw.id)) {
       setExcludedKeywordsInput((prev) => [...prev, kw]);
     }
-    setKeywordSearchQuery("");
-    setKeywordSearchResults([]);
+    // keep the query and results so related terms can be added one after another
   }
 
   function removeExcludedKeyword(id) {
@@ -4223,7 +4222,7 @@ export default function Home() {
                 </div>
                 {keywordSearchResults.length > 0 && (
                   <div className="flex flex-wrap gap-2 mt-2">
-                    {keywordSearchResults.map((k) => (
+                    {keywordSearchResults.filter((k) => !excludedKeywordsInput.some((x) => x.id === k.id)).map((k) => (
                       <button
                         key={k.id}
                         onClick={() => addExcludedKeyword(k)}
