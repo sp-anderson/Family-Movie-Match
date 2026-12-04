@@ -248,24 +248,34 @@ export default function AdminPage() {
             </div>
 
             {viewAsResult?.found && (
-              <div className="pt-3 border-t border-neutral-800 text-xs text-neutral-300 space-y-1">
+              <div className="pt-3 border-t border-neutral-800 text-xs text-neutral-300 space-y-3">
                 <div className="font-bold text-neutral-400 uppercase text-[11px] mb-1">Diagnostic snapshot</div>
-                <div>Personalization active: {viewAsResult.personalizationActive ? "yes" : `no (needs 5+ ratings, has ${viewAsResult.totalRatings})`}</div>
-                <div>Votes — yes: {viewAsResult.voteBreakdown.yes}, no: {viewAsResult.voteBreakdown.no}, seen: {viewAsResult.voteBreakdown.seen}</div>
-                <div>Genres they respond to best: {viewAsResult.topGenreAffinities.map((g) => `${genreName(g.genreId)} (${g.score})`).join(", ") || "none yet"}</div>
-                <div>Genres they respond to worst: {viewAsResult.bottomGenreAffinities.map((g) => `${genreName(g.genreId)} (${g.score})`).join(", ") || "none yet"}</div>
-                <div>Languages they respond to best: {viewAsResult.topLanguageAffinities.map((l) => `${languageName(l.code)} (${l.score})`).join(", ") || "none yet"}</div>
-                <div>Languages they respond to worst: {viewAsResult.bottomLanguageAffinities.map((l) => `${languageName(l.code)} (${l.score})`).join(", ") || "none yet"}</div>
-                <div className="mt-2 pt-2 border-t border-neutral-800">
+                <div><span className="font-bold text-neutral-100">Personalization active:</span> {viewAsResult.personalizationActive ? "yes" : `no (needs 5+ ratings, has ${viewAsResult.totalRatings})`}</div>
+                <div><span className="font-bold text-neutral-100">Votes:</span> yes: {viewAsResult.voteBreakdown.yes}, no: {viewAsResult.voteBreakdown.no}, seen: {viewAsResult.voteBreakdown.seen}</div>
+                <div><span className="font-bold text-neutral-100">Genres they respond to best:</span> {viewAsResult.topGenreAffinities.map((g) => `${genreName(g.genreId)} (${g.score})`).join(", ") || "none yet"}</div>
+                <div><span className="font-bold text-neutral-100">Genres they respond to worst:</span> {viewAsResult.bottomGenreAffinities.map((g) => `${genreName(g.genreId)} (${g.score})`).join(", ") || "none yet"}</div>
+                {viewAsResult.topLanguageAffinities.length === 1 ? (
+                  <div><span className="font-bold text-neutral-100">Only one language rated:</span> {languageName(viewAsResult.topLanguageAffinities[0].code)} ({viewAsResult.topLanguageAffinities[0].score})</div>
+                ) : (
+                  <>
+                    <div><span className="font-bold text-neutral-100">Languages they respond to best:</span> {viewAsResult.topLanguageAffinities.map((l) => `${languageName(l.code)} (${l.score})`).join(", ") || "none yet"}</div>
+                    <div><span className="font-bold text-neutral-100">Languages they respond to worst:</span> {viewAsResult.bottomLanguageAffinities.map((l) => `${languageName(l.code)} (${l.score})`).join(", ") || "none yet"}</div>
+                  </>
+                )}
+                {viewAsResult.languageIgnored && (
+                  <div>Language is not used in scoring because only one language is allowed.</div>
+                )}
+                <div className="mt-2 pt-2 border-t border-neutral-800 space-y-3">
                   <div className="font-bold text-neutral-500 uppercase text-[10px] mb-1">Cast, director, writer, keyword (weighted)</div>
-                  <div>Directors: {viewAsResult.directorAffinities.top.map((d) => `${d.name} (${d.score})`).join(", ") || "none yet"}</div>
-                  <div>Writers: {viewAsResult.writerAffinities.top.map((w) => `${w.name} (${w.score})`).join(", ") || "none yet"}</div>
-                  <div>Cast: {viewAsResult.castAffinities.top.map((c) => `${c.name} (${c.score})`).join(", ") || "none yet"}</div>
-                  <div>Keywords they like: {viewAsResult.keywordAffinities.top.map((k) => `${k.name} (${k.score})`).join(", ") || "none yet"}</div>
-                  <div>Keywords they avoid: {viewAsResult.keywordAffinities.bottom.map((k) => `${k.name} (${k.score})`).join(", ") || "none yet"}</div>
+                  <div><span className="font-bold text-neutral-100">Directors:</span> {viewAsResult.directorAffinities.top.map((d) => `${d.name} (${d.score})`).join(", ") || "none yet"}</div>
+                  <div><span className="font-bold text-neutral-100">Writers:</span> {viewAsResult.writerAffinities.top.map((w) => `${w.name} (${w.score})`).join(", ") || "none yet"}</div>
+                  <div><span className="font-bold text-neutral-100">Cast:</span> {viewAsResult.castAffinities.top.map((c) => `${c.name} (${c.score})`).join(", ") || "none yet"}</div>
+                  <div><span className="font-bold text-neutral-100">Keywords they like:</span> {viewAsResult.keywordAffinities.top.map((k) => `${k.name} (${k.score})`).join(", ") || "none yet"}</div>
+                  <div><span className="font-bold text-neutral-100">Keywords they avoid:</span> {viewAsResult.keywordAffinities.bottom.map((k) => `${k.name} (${k.score})`).join(", ") || "none yet"}</div>
                 </div>
-                <div>Excludes — genres: {viewAsResult.settings.excludedGenres.join(", ") || "none"}; keywords: {viewAsResult.settings.excludedKeywords.map((k) => k.name).join(", ") || "none"}</div>
-                <div>Allowed languages: {viewAsResult.settings.allowedLanguages.map(languageName).join(", ") || "no restriction"}</div>
+                <div><span className="font-bold text-neutral-100">Excluded genres:</span> {viewAsResult.settings.excludedGenres.map((id) => genreName(Number(id))).join(", ") || "none"}</div>
+                <div><span className="font-bold text-neutral-100">Excluded keywords:</span> {viewAsResult.settings.excludedKeywords.map((k) => k.name).join(", ") || "none"}</div>
+                <div><span className="font-bold text-neutral-100">Allowed languages:</span> {viewAsResult.settings.allowedLanguages.map(languageName).join(", ") || "no restriction"}</div>
               </div>
             )}
           </div>

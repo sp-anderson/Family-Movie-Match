@@ -1,13 +1,15 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "../../../../lib/adminAuth";
 import { redis as kv } from "../../../../lib/redis";
-
-const RATING_WEIGHTS = { 1: -0.5, 2: 0.1, 3: 0.6, 4: 1.0 };
-// same relative weighting as the real algorithm — see computeTasteProfile in app/page.js
-const CAST_WEIGHT_MULT = 1;
-const KEYWORD_WEIGHT_MULT = 1.5;
-const WRITER_WEIGHT_MULT = 2;
-const DIRECTOR_WEIGHT_MULT = 3;
+import {
+  computeTasteProfileFor,
+  RATING_WEIGHTS,
+  NO_VOTE_WEIGHT,
+  CAST_WEIGHT_MULT,
+  KEYWORD_WEIGHT_MULT,
+  WRITER_WEIGHT_MULT,
+  DIRECTOR_WEIGHT_MULT,
+} from "../../../../lib/scoring";
 
 function topAndBottom(affinity, n = 5) {
   const entries = Object.entries(affinity).map(([id, score]) => ({ id, score: Math.round(score * 100) / 100 }));
@@ -44,20 +46,59 @@ export async function GET(request) {
     .slice(0, 10)
     .map(([movieId, r]) => ({ movieId, ...r }));
 
-  // build affinity for every signal the real algorithm actually uses, same
-  // weighting — genre, cast, director, writer, keyword. Weighted scores
-  // (post-multiplier) so this reflects actual contribution, not raw signal.
-  const genreAffinity = {}, castAffinity = {}, directorAffinity = {}, writerAffinity = {}, keywordAffinity = {}, languageAffinity = {};
-  const sourceMovieFor = {}; // "cast:123" -> a movieId where that id appeared, for name resolution below
-  ratingEntries.forEach(([movieId, r]) => {
-    if (!RATING_WEIGHTS[r.rating]) return;
-    const w = RATING_WEIGHTS[r.rating];
-    (r.genreIds || []).forEach((id) => { genreAffinity[id] = (genreAffinity[id] || 0) + w; });
-    if (r.originalLanguage) languageAffinity[r.originalLanguage] = (languageAffinity[r.originalLanguage] || 0) + w;
-    (r.castIds || []).forEach((id) => { castAffinity[id] = (castAffinity[id] || 0) + w * CAST_WEIGHT_MULT; sourceMovieFor[`cast:${id}`] = movieId; });
-    (r.directorIds || []).forEach((id) => { directorAffinity[id] = (directorAffinity[id] || 0) + w * DIRECTOR_WEIGHT_MULT; sourceMovieFor[`director:${id}`] = movieId; });
-    (r.writerIds || []).forEach((id) => { writerAffinity[id] = (writerAffinity[id] || 0) + w * WRITER_WEIGHT_MULT; sourceMovieFor[`writer:${id}`] = movieId; });
-    (r.keywordIds || []).forEach((id) => { keywordAffinity[id] = (keywordAffinity[id] || 0) + w * KEYWORD_WEIGHT_MULT; sourceMovieFor[`keyword:${id}`] = movieId; });
+  // same inputs the swipe deck uses: ratings, plus "no" swipes on movies in
+  // the person's active group pool, with their dwell times
+  const [pool, dwellTimes] = await Promise.all([
+    profile.group ? kv.get(`group:${profile.group}:pool`) : null,
+    kv.get(`user:${email}:dwellTimes`),
+  ]);
+  const poolMovies = pool?.movies || [];
+  const votesByMovie = {};
+  voteEntries.forEach(([movieId, choice]) => {
+    votesByMovie[movieId] = { [email]: choice };
+  });
+
+  const ratedIds = ratingEntries.filter(([, r]) => RATING_WEIGHTS[r.rating]).map(([movieId]) => movieId);
+  const passedIds = NO_VOTE_WEIGHT ? poolMovies.filter((m) => votesByMovie[m.id]?.[email] === "no").map((m) => String(m.id)) : [];
+  const signalIds = [...new Set([...ratedIds, ...passedIds])];
+  const cachedCredits = signalIds.length ? await kv.mget(...signalIds.map((id) => `movie:${id}:credits`)) : [];
+  const creditsByMovie = {};
+  signalIds.forEach((id, i) => {
+    if (cachedCredits[i]) creditsByMovie[id] = cachedCredits[i];
+  });
+
+  const taste = computeTasteProfileFor({
+    ratings: ratings || {},
+    votingEmail: email,
+    poolMovies,
+    votesByMovie,
+    creditsByMovie,
+    dwellTimesForVotingEmail: dwellTimes || {},
+    allowedLanguages: profile.allowedLanguages,
+  });
+
+  // show each signal's actual contribution to a score, so apply the same
+  // multipliers scoreMovieByProfile does
+  const scaled = (affinity, mult) => Object.fromEntries(Object.entries(affinity).map(([id, v]) => [id, v * mult]));
+  const genreAffinity = taste.genre;
+  const languageAffinity = taste.language;
+  const castAffinity = scaled(taste.cast, CAST_WEIGHT_MULT);
+  const directorAffinity = scaled(taste.director, DIRECTOR_WEIGHT_MULT);
+  const writerAffinity = scaled(taste.writer, WRITER_WEIGHT_MULT);
+  const keywordAffinity = scaled(taste.keyword, KEYWORD_WEIGHT_MULT);
+
+  // remember one movie each id appeared in, for name resolution below
+  const sourceMovieFor = {}; // "cast:123" -> movieId
+  signalIds.forEach((movieId) => {
+    const sources = [ratings?.[movieId], creditsByMovie[movieId]];
+    sources.forEach((src) => {
+      ["cast", "director", "writer", "keyword"].forEach((kind) => {
+        (src?.[`${kind}Ids`] || []).forEach((id) => {
+          // prefer a movie with cached credits, since that's where names live
+          if (creditsByMovie[movieId] || !sourceMovieFor[`${kind}:${id}`]) sourceMovieFor[`${kind}:${id}`] = movieId;
+        });
+      });
+    });
   });
 
   const genreResult = topAndBottom(genreAffinity);
@@ -81,14 +122,6 @@ export async function GET(request) {
     ...keywordResult.top.map((e) => ["keyword", e.id]),
     ...keywordResult.bottom.map((e) => ["keyword", e.id]),
   ];
-  const movieIdsToFetch = [...new Set(idsNeedingNames.map(([kind, id]) => sourceMovieFor[`${kind}:${id}`]).filter(Boolean))];
-  const creditsByMovie = {};
-  await Promise.all(
-    movieIdsToFetch.map(async (movieId) => {
-      creditsByMovie[movieId] = await kv.get(`movie:${movieId}:credits`);
-    })
-  );
-
   function resolveName(kind, id) {
     const movieId = sourceMovieFor[`${kind}:${id}`];
     const credits = movieId && creditsByMovie[movieId];
@@ -144,6 +177,7 @@ export async function GET(request) {
     directorAffinities: withNames(directorResult, "director"),
     writerAffinities: withNames(writerResult, "writer"),
     keywordAffinities: withNames(keywordResult, "keyword"),
+    languageIgnored: taste.ignoreLanguage,
     personalizationActive: ratingEntries.length >= 5,
   });
 }
