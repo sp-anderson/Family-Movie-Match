@@ -2286,6 +2286,7 @@ export default function Home() {
       votesByMovie: votes,
       creditsByMovie: detailsCache,
       dwellTimesForVotingEmail: votingEmail === email ? dwellTimes : {},
+      allowedLanguages: votingEmail === email ? profile?.allowedLanguages : [],
     });
   }
 

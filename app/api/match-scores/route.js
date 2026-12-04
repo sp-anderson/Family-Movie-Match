@@ -9,7 +9,8 @@ async function getPersonPercentiles(email, poolMovies, creditsByMovie) {
   const cached = await kv.get(cacheKey);
   if (cached) return cached;
 
-  const [ratings, votes] = await Promise.all([
+  const [userProfile, ratings, votes] = await Promise.all([
+    kv.get(`user:${email}:profile`),
     kv.get(`user:${email}:ratings`),
     kv.get(`user:${email}:votes`),
   ]);
@@ -28,6 +29,7 @@ async function getPersonPercentiles(email, poolMovies, creditsByMovie) {
     votesByMovie,
     creditsByMovie,
     dwellTimesForVotingEmail: {}, // not available server-side — falls back to the same default assumption already used for anyone but yourself
+    allowedLanguages: userProfile?.allowedLanguages,
   });
   const percentileMap = computePercentileMap(poolMovies, profile, creditsByMovie);
   const percentiles = Object.fromEntries(percentileMap);
