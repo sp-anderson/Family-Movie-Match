@@ -553,6 +553,7 @@ export default function Home() {
   const [members, setMembers] = useState([]);
   const [pool, setPool] = useState(null);
   const [votes, setVotes] = useState({});
+  const [votesReady, setVotesReady] = useState(true); // false while loadGroup has the pool but not yet the votes
   const [ratings, setRatings] = useState({}); // { movieId: { rating: 1-4, ratedAt } } — this user's own ratings
   const [dwellTimes, setDwellTimes] = useState({}); // { movieId: ms } — how long the card sat in front before a swipe decision
   const [ratingPromptMovie, setRatingPromptMovie] = useState(null); // movie object, shown as a light nudge after marking "seen"
@@ -1362,12 +1363,18 @@ export default function Home() {
     const res = await fetch(`/api/group?code=${encodeURIComponent(code)}`);
     const data = await res.json();
     setMembers(data.members || []);
+    setVotesReady(false);
     setPool(data.pool || null);
     setSpotlight(data.spotlight || []);
     setSkippedMap(data.skipped || {});
     setNudgeDismissedMap(data.nudgeDismissed || {});
-    const assembledVotes = await assembleVotes(data.members || []);
-    setVotes(assembledVotes);
+    let assembledVotes;
+    try {
+      assembledVotes = await assembleVotes(data.members || []);
+      setVotes(assembledVotes);
+    } finally {
+      setVotesReady(true);
+    }
     return { ...data, votes: assembledVotes };
   }, []);
 
@@ -2278,13 +2285,13 @@ export default function Home() {
   }, [votes, email]);
 
   const RATING_THRESHOLD_FOR_PERSONALIZATION = 5;
-  function computeTasteProfileFor(ratingsObj, votingEmail) {
+  function computeTasteProfileFor(ratingsObj, votingEmail, creditsByMovie = detailsCache) {
     return computeTasteProfileForShared({
       ratings: ratingsObj,
       votingEmail,
       poolMovies: pool ? pool.movies : [],
       votesByMovie: votes,
-      creditsByMovie: detailsCache,
+      creditsByMovie,
       dwellTimesForVotingEmail: votingEmail === email ? dwellTimes : {},
       allowedLanguages: votingEmail === email ? profile?.allowedLanguages : [],
     });
@@ -2412,7 +2419,41 @@ export default function Home() {
   const [committedOrder, setCommittedOrder] = useState([]);
   const [batchLoading, setBatchLoading] = useState(false);
 
+  // scoring learns from past passes too, so load their saved cast/keyword
+  // details before the first batch is sorted
+  const [passDetailsReady, setPassDetailsReady] = useState(false);
   useEffect(() => {
+    if (!votesReady || !pool || !email) {
+      setPassDetailsReady(false);
+      return;
+    }
+    const ids = pool.movies.filter((m) => votes[m.id]?.[email] === "no" && detailsCache[m.id] === undefined).map((m) => m.id);
+    if (passDetailsReady || !ids.length) {
+      setPassDetailsReady(true);
+      return;
+    }
+    let cancelled = false;
+    fetch("/api/details/bulk", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ movieIds: ids }),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null)
+      .then((d) => {
+        if (cancelled) return;
+        // a failed load shouldn't block the deck
+        setDetailsCache((prev) => ({ ...(d?.details || {}), ...prev }));
+        setPassDetailsReady(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line
+  }, [votesReady, pool, email]);
+
+  useEffect(() => {
+    if (!votesReady || !passDetailsReady) return;
     if (Object.keys(ratings).length < RATING_THRESHOLD_FOR_PERSONALIZATION || !pool || batchLoading) return;
     const committedSet = new Set(committedOrder);
     const notYetCommitted = filteredMovies.filter((m) => !committedSet.has(m.id));
@@ -2431,6 +2472,9 @@ export default function Home() {
     (async () => {
       const nextBatch = notYetCommitted.slice(0, BATCH_SIZE);
       const pending = nextBatch.filter((m) => detailsCache[m.id] === undefined);
+      // state updates aren't visible inside this run, so keep a local copy
+      // to score with
+      const scoringCache = { ...detailsCache };
       for (let i = 0; i < pending.length; i += 5) {
         if (cancelled) return;
         const batch = pending.slice(i, i + 5);
@@ -2442,6 +2486,9 @@ export default function Home() {
           )
         );
         if (cancelled) return;
+        batch.forEach((m, idx) => {
+          if (results[idx]) scoringCache[m.id] = results[idx];
+        });
         setDetailsCache((prev) => {
           const next = { ...prev };
           batch.forEach((m, idx) => {
@@ -2453,9 +2500,10 @@ export default function Home() {
       if (cancelled) return;
       // every movie in this batch now has full credits available — score
       // and sort just this batch, then freeze that order permanently
-      const tasteProfile = computeTasteProfile();
-      const scored = [...nextBatch].sort((a, b) => scoreMovieByProfile(b, tasteProfile) - scoreMovieByProfile(a, tasteProfile));
-      scored.forEach((m) => scoreCacheRef.current.set(m.id, scoreMovieByProfile(m, tasteProfile)));
+      const tasteProfile = computeTasteProfileFor(ratings, email, scoringCache);
+      const score = (m) => scoreMovieByProfileShared(m, tasteProfile, scoringCache);
+      const scored = [...nextBatch].sort((a, b) => score(b) - score(a));
+      scored.forEach((m) => scoreCacheRef.current.set(m.id, score(m)));
       setCommittedOrder((prev) => [...prev, ...scored.map((m) => m.id)]);
       setBatchLoading(false);
     })();
@@ -2463,7 +2511,7 @@ export default function Home() {
       cancelled = true;
     };
     // eslint-disable-next-line
-  }, [filteredMovies, myVotedIds, Object.keys(ratings).length, committedOrder, batchLoading]);
+  }, [filteredMovies, myVotedIds, Object.keys(ratings).length, committedOrder, batchLoading, votesReady, passDetailsReady]);
 
   useEffect(() => {
     if (!pool || fetchingPool) return;
