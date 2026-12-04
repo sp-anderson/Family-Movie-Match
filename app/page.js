@@ -3180,10 +3180,7 @@ export default function Home() {
         <div className="text-center max-w-xs w-full px-4">
           <div className="flex items-center justify-center gap-2 mb-4">
             <h1>
-              <picture>
-                <source media="(min-width: 640px)" srcSet="/brand/logo-header.svg" />
-                <img src="/brand/logo-header-small.svg" alt="Family Movie Match" className="w-full h-auto" />
-              </picture>
+              <img src="/brand/logo-header-small.svg" alt="Family Movie Match" className="w-full h-auto" />
             </h1>
           </div>
           <p className="text-cinema-muted mb-6 text-sm">Sign in to link up with your family and start swiping.</p>
@@ -3791,10 +3788,7 @@ export default function Home() {
       <div className="px-5 pt-5 pb-3 flex items-center justify-between border-b border-cinema-border/60">
         <button onClick={() => setScreen("swipe")} className="flex items-center gap-2 min-w-0">
           <h1>
-            <picture>
-              <source media="(min-width: 640px)" srcSet="/brand/logo-header.svg" />
-              <img src="/brand/logo-header-small.svg" alt="Family Movie Match" className="h-9 sm:h-11 w-auto max-w-full" />
-            </picture>
+            <img src="/brand/logo-header-small.svg" alt="Family Movie Match" className="h-9 sm:h-11 w-auto max-w-full" />
           </h1>
         </button>
         {profile?.group && (
