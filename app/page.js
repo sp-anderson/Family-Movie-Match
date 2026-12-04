@@ -3793,7 +3793,7 @@ export default function Home() {
           <h1>
             <picture>
               <source media="(min-width: 640px)" srcSet="/brand/logo-header.svg" />
-              <img src="/brand/logo-header-small.svg" alt="Family Movie Match" className="h-9 w-auto max-w-full" />
+              <img src="/brand/logo-header-small.svg" alt="Family Movie Match" className="h-9 sm:h-11 w-auto max-w-full" />
             </picture>
           </h1>
         </button>
